@@ -9,7 +9,7 @@
 <label>Block ID (editable)</label><input id="block" value="stone"><label>Block states (optional)</label><input id="states" placeholder="facing=north,waterlogged=false"><div id="palette" class="palette"></div>
 <div class="row"><button onclick="undo()">Undo</button><button onclick="redo()">Redo</button><button onclick="if(confirm('Clear building?')){snapshot();blocks={};draw()}">Clear</button></div>
 <div class="row"><label>Origin X<input id="ox" value="~" ></label><label>Origin Y<input id="oy" value="~"></label><label>Origin Z<input id="oz" value="~"></label></div>
-<button onclick="buildOutput()">Generate building commands</button><button onclick="fillOutput()">Generate single /fill if possible</button><div class="row"><button onclick="saveProject()">Save project</button><button onclick="loadProject()">Load saved project</button></div><small>For large builds, output is a sequence of commands, not one command. Relative coordinates are evaluated at the command source.</small>
+<button onclick="oneCommand()">Export as ONE command</button><button onclick="buildOutput()">Generate building commands</button><button onclick="fillOutput()">Generate single /fill if possible</button><div class="row"><button onclick="saveProject()">Save project</button><button onclick="loadProject()">Load saved project</button></div><small>For large builds, output is a sequence of commands, not one command. Relative coordinates are evaluated at the command source.</small>
 </section>
 <section id="items" class="hidden"><h2>Custom enchanted item</h2><label>Item ID<input id="item" value="diamond_sword"></label><label>Display name<input id="iname" value="My Sword"></label><label>Count<input id="count" type="number" value="1" min="1" max="64"></label><label>Enchantments (ID:level, one per line)<textarea id="ench">sharpness:100
 unbreaking:10</textarea></label><label>Unbreakable<select id="unbreak"><option value="0">No</option><option value="1">Yes</option></select></label><label>Target selector<input id="target" value="@p"></label><button onclick="itemOutput()">Generate /give</button><small>Unsafe enchantment levels are intended for creative worlds with commands enabled. Version limits still apply.</small></section>
@@ -58,6 +58,19 @@ c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);pointers.set(e.pointerId,po
 c.onpointermove=e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,pos(e));let m=metrics();if(!last)return;let dx=m[0]-last[0],dy=m[1]-last[1];if(start&&Math.hypot(m[0]-start[0],m[1]-start[1])>5)moved=true;if(pointers.size>1){moved=true;panX+=dx;panY+=dy;if(last[2]>0&&m[2]>0)zoom=Math.max(.35,Math.min(3,zoom*m[2]/last[2]))}else if(mode==='rotate'&&moved){angle+=dx*.012;panY+=dy*.4}last=m;draw()};
 c.onpointerup=e=>{let p=pos(e);if(!moved&&mode!=='rotate')tap(...p);pointers.delete(e.pointerId);last=metrics()};c.onpointercancel=e=>{pointers.delete(e.pointerId);moved=true;last=metrics()};window.addEventListener('resize',draw);draw();showMode();
 function coord(base,n){if(/^~(?:-?\d+(?:\.\d+)?)?$/.test(base)){let v=(base==='~'?0:Number(base.slice(1)))+n;return v===0?'~':'~'+v}if(/^-?\d+$/.test(base))return String(Number(base)+n);throw Error('Origin must be an integer or ~ offset')}
+function oneCommand(){try{
+let entries=Object.entries(blocks);if(!entries.length)throw Error('Place some blocks first');
+if(entries.length>300)throw Error('Single command export is limited to 300 blocks. Use function export for larger builds.');
+let origins=['ox','oy','oz'].map(val);
+let tag='ch_'+Date.now().toString(36);
+let cmds=entries.map(([k,b])=>{let [x,y,z]=k.split(',').map(Number);return 'setblock '+coord(origins[0],x)+' '+coord(origins[1],y-2)+' '+coord(origins[2],z)+' '+b+' replace'});
+// Minecarts execute at the rail, two blocks above the requested origin.
+let carts=cmds.map(command=>'{id:"minecraft:command_block_minecart",Tags:['+snbt(tag)+'],Command:'+snbt(command)+'}');
+carts.push('{id:"minecraft:command_block_minecart",Tags:['+snbt(tag)+'],Command:'+snbt('kill @e[type=minecraft:command_block_minecart,tag='+tag+']')+'}');
+let command='/summon minecraft:falling_block ~ ~1 ~ {BlockState:{Name:"minecraft:redstone_block"},Time:1,Passengers:[{id:"minecraft:falling_block",BlockState:{Name:"minecraft:activator_rail"},Time:1,Passengers:['+carts.join(',')+']}] }';
+if(command.length>32000)throw Error('Command exceeds 32,000 characters. Use a datapack instead.');
+output(command,'Experimental one-command installer. Run in an empty area with commands enabled. It places a temporary redstone block and rail above you; remove them afterward. Minecart execution order and activation are not guaranteed. Relative build coordinates are measured from the rail; use absolute origins for precise placement. Long commands may exceed chat limits; paste into a command block. Back up your world first.');
+}catch(e){output('',e.message)}}
 function buildOutput(){try{let lines=[];for(let [k,b] of Object.entries(blocks)){let [x,y,z]=k.split(',').map(Number);lines.push('setblock '+coord(val('ox'),x)+' '+coord(val('oy'),y)+' '+coord(val('oz'),z)+' '+b+' replace')}if(!lines.length)throw Error('Place some blocks first');output(lines.join('\n'),'One command per block. Run as a function or in command blocks; chat accepts one at a time.');}catch(e){output('',e.message)}}
 function saveProject(){try{localStorage.setItem('build',JSON.stringify({blocks,ox:val('ox'),oy:val('oy'),oz:val('oz')}));output('Project saved on this device.')}catch(e){output('',e.message)}}
 function loadProject(){try{let p=JSON.parse(localStorage.getItem('build'));if(!p)throw Error('No saved project');snapshot();blocks=p.blocks;$('ox').value=p.ox;$('oy').value=p.oy;$('oz').value=p.oz;draw()}catch(e){output('',e.message)}}
